@@ -40,8 +40,16 @@
   - [Validações](#validações)
   - [Configurações de qualidade](#configuracoes-de-qualidade)
   - [Testes](#testes)
+  - [OWASP Top 10:2025](#owasp-top-102025)
 - práticas e padrões operacionais
   - [Configuração: variáveis de ambiente e `.env`](#configuracao-variaveis-de-ambiente-e-env)
+  - [Observabilidade, instrumentação e monitoramento](#observabilidade-instrumentacao-monitoramento)
+  - [Docker](#docker)
+  - [CI, CDEL e CDEP](#ci-cdel-cdep)
+  - [The Twelve-Factor App](#the-twelve-factor-app)
+- execução e referência
+  - [Como rodar o projeto](#como-rodar-o-projeto)
+  - [Comandos](#comandos)
 
 ---
 
@@ -800,6 +808,22 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
         - A ideia das migrações é registrar cada mudança em um script versionado e aplicar esse mesmo script nos ambientes.
         - evitar sql manual em diferentes ambientes
         - Martin Fowler — Evolutionary Database Design
+      - model vs migration
+        - model:  o ORM cria/altera o banco com base nos Models.
+          - usado pelos testes
+        - migration: você cria arquivos que descrevem cada alteração no 
+        banco.
+          - usadas em produção e desenvolvimento
+      - observacao: 
+        - env/.env 
+          - mysql
+          - DB_AUTO_LOAD_MODELS=false e sem sequelize.sync, evita conflito entre migrations e com o array de models do orm sequelize carregados na inicialização nest
+          - recomendado para producao e desenolvimento
+        - os testes usam DB_AUTO_LOAD_MODELS=true e sem migrations
+        - eu posso mudar o banco via .env* ou nos tests via config-module
+          - alguns testes usam a configuração do banco direto, sem env
+        - docker
+          - para mysql persistente usar o docker-compose.dev.yaml
       - umzug
         - configuração
           - src/core/shared/infra/db/sequelize/migrator.ts
@@ -808,12 +832,6 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
             - no nestjs usando a cli
         - migrations
           - src/core/*/infra/db/sequelize/migrations
-        - model vs migration
-          - model:  o ORM cria/altera o banco com base nos Models.
-            - usado pelos testes
-          - migration: você cria arquivos que descrevem cada alteração no 
-          banco.
-            - usadas em produção e desenvolvimento
         - comando
           ```bash
               # migration umzug
@@ -988,11 +1006,21 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
       - gestao de videos no micro-admin-videos
     - assinante
   - config
-    - versionei o banco do keycloak, estrutura ja esta montada
-    - realm custom, client, user, realm role, role associada ao user
-  - docker 
-    - docker compose -f ./docker/docker-compose.keycloak.yaml up
-      - sudo chmod -R 777 docker/.docker/keycloak_data
+    - docker 
+      - docker compose -f ./docker/docker-compose.keycloak.yaml up
+          - sudo chmod -R 777 docker/.docker/keycloak_data
+            - fazer isso se necessario
+      - extra_hosts
+        - permite criar um apelido de endereço para um host dentro do contêiner.
+        - usei para a aplicacao micro-video conseguir acessar o keycloak 
+          atraves do host.docker.internal no api.http
+          - docker/docker-compose.yaml
+      - localhost:8080
+        - admin
+        - admin
+      - mapeia o volume keycloak, talvez quando iniciar nao precisar criar o realm, client, user
+        - versionei o banco do keycloak, estrutura ja esta montada
+        - realm custom, client, user, realm role, role associada ao user
 - fluxo OAuth — Resource Owner Password Credentials, Password Grant (keycloak - Direct Access Grant):
   1. O cliente envia username e password ao endpoint de tokens do Keycloak.
   2. O Keycloak autentica o usuário e retorna um access_token.
@@ -1225,12 +1253,24 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
       - acelerar os testes de unidade e integracao
       - em memoria
   - como executar
-    - teste de unidade e integracao
-      - npm run test
-      - ![Exemplo de pirâmide de testes – unidade e integração](docs/teste-unidade-integracao.png)
-    - teste e2e
-      - npm run test:e2e:runInBand
-      - ![Exemplo de teste E2E – execução e verificação](docs/teste-e2e.png)
+      - teste de unidade, integração
+        - jest, arquivo de configuracao
+          - jest.config.ts
+        - criar /envs/.env.test com base no .env.test.example
+          - sqlite inmemory
+        - npm run test
+          - se NODE_ENV estiver undefined ou null, o Jest define como 'test'.
+          - ![Exemplo de pirâmide de testes – unidade e integração](docs/teste-unidade-integracao.png)
+      - teste end-to-end(e2e)
+        - jest, arquivo de configuracao
+          - test/jest-e2e.config.ts
+        - criar /envs/.env.e2e com base no .env.e2e.example
+        - usar docker-compose.yaml
+          - mysql em memoria
+        - npm run test:e2e:runInBand
+          - os testes foram projetos para funcionar só de forma sequencial para não dar conflito ao mudar o mesmo schema
+          - Para npm run test:e2e:runInBand, o test/jest-setup.ts sobrescreve o valor de NODE_ENV para e2e
+            - ![Exemplo de teste E2E – execução e verificação](docs/teste-e2e.png)
 
 ----
 
@@ -1265,32 +1305,78 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
         - lib joi
 ---
 
-### observabilidade
-- Observabilidade → capacidade de entender o estado interno de um sistema a partir dos dados que ele produz.
-  - Logs → registros de acontecimentos.
-  - Métricas → valores medidos ao longo do tempo.
-  - Traces → percurso de uma requisição entre componentes.
-- Elastic stack
-  - ![exemplo - Arquitetura Elastic Stack](docs/elastic-arch.png)
-  - elastic Stack → conjunto de componentes para coletar, processar, armazenar e analisar dados.
-    - Elasticsearch → armazena e pesquisa dados.
-      - banco de dados nosql que guarda as informacoes
-    - Logstash → coleta, transforma e encaminha dados.
-      - usa a elasticsearch para recuperar as informacoes
-    - Kibana → visualiza e analisa dados.
-    - Elastic Agent → agente instalado na máquina para coletar dados e enviá-los para a infraestrutura Elastic.
-      - Filebeat → é um agente que lê dados de fontes e os envia para um destino. É uma tecnologia anterior ao uso mais amplo do Elastic Agent.
+### observabilidade, instrumentacao, monitoramento
+- conceitos
+  - Observabilidade → capacidade de entender o estado interno de um sistema a partir dos dados que ele produz.
+    - Quando uma requisição falha ou fica lenta, você quer responder: o que aconteceu, onde e por quê? Para isso, a aplicação pode produzir três tipos principais de informação:
+      - Logs → registros de acontecimentos.
+      - Métricas → medidas agregadas ao longo do tempo, como quantidade de erros por minuto ou duração média das requisições.
+      - Traces → -  o caminho de uma operação por diferentes partes do sistema, como API → banco de dados → RabbitMQ, com o tempo gasto em cada etapa.
+  - Os componentes têm papéis diferentes:
+    | Papel | O que faz | Exemplo |
+    |---|---|---|
+    | Instrumentação | Observa o que acontece e cria logs, métricas ou traces. | Código da aplicação, bibliotecas ou agentes. |
+    | Coletor | Recebe, processa e encaminha esses dados. | Filebeat para logs; OpenTelemetry Collector para telemetria. |
+    | Armazenamento e consulta | Guarda os dados e permite pesquisá-los ou agregá-los. | Elasticsearch. |
+    | Visualização e análise | Apresenta consultas, dashboards e alertas. | Kibana. |
+  - Monitoramento  → Coletar e acompanhar dados para avaliar a saúde do sistema, detectar condições que exigem atenção e gerar alertas.
+  - Instrumentação é o modo como o sistema observa o próprio funcionamento e produz dados sobre ele. Pode ser automática, por exemplo, por uma biblioteca que mede a duração das requisições HTTP, ou manual, como um console.log() escrito no código.
+  - Telemetria é o conjunto desses dados enviados para fora da aplicação para serem coletados e analisados. Logs são um tipo de dado de telemetria, assim como métricas e traces.
+  - tecnologia: Conjunto de processos, métodos, técnicas e ferramentas de uma área.
+    - Tecnologia é o conjunto de ferramentas usado: Elastic Stack, Filebeat, Logstash, Elasticsearch e Kibana.
+  - mecanismo: Modo de funcionamento de algo.
+    - Mecanismo é como essas ferramentas trabalham juntas: a aplicação escreve logs no stdout; o Filebeat os lê e envia ao Logstash; o Logstash os encaminha ao Elasticsearch; e o Kibana permite pesquisá-los e visualizá-los.
+- tecnologia
+  - Elastic stack
+    - elastic Stack → conjunto de componentes para coletar, processar, armazenar e analisar dados.
+    - ![exemplo - Arquitetura Elastic Stack](docs/1-elastic-arch.png)
+      - Beats: família de agentes leves da Elastic para coletar e enviar dados. Filebeat é o Beat voltado à coleta de logs.
+        - Filebeat → é um agente que lê dados de fontes e os envia para um destino.
+          - Harvester: componente do Filebeat que lê um arquivo de log por vez e encaminha os dados lidos para o processamento interno.
+          - Spooler: etapa que reúne temporariamente eventos antes de enviá-los ao destino. Na documentação atual, o Filebeat descreve essa função como uma fila interna (internal queue), que armazena e agrupa eventos em lotes.
+      - Logstash → coleta, transforma e encaminha dados.
+      - Elasticsearch → armazena e pesquisa dados.
+        - banco de dados nosql que guarda as informacoes
+      - Kibana → visualiza e analisa dados armazenados no Elasticsearch.
+    - ![exemplo - Arquitetura Elastic Stack](docs/elastic-arch.png)
+      - O Filebeat lê arquivos de log. Para cada arquivo, um Harvester acompanha a leitura e coleta os eventos. No diagrama, esses eventos passam pelo Spooler, que os reúne temporariamente em lotes, e então seguem para uma saída configurada, como Elasticsearch, Logstash, Kafka ou Redis.
+      - A área marcada Filebeat engloba os componentes que fazem a coleta e o encaminhamento. Os destinos à direita são sistemas externos; o diagrama mostra opções de saída, não que os dados sejam enviados a todos eles ao mesmo tempo.
+      - O Logstash consegue fazer transformações e processamento mais complexos nos dados: por exemplo, analisar e reorganizar logs, alterar campos, remover dados e encaminhar eventos com regras diferentes.
+      - O Filebeat é mais leve e foca em ler arquivos e encaminhar eventos. Ele pode fazer algumas alterações simples, mas não substitui a capacidade de processamento do Logstash.
 - config no projeto
   - integrar nest com elastic stack
   - fluxo
-    - stdout processo -> arquivo log → Filebeat → Logstash → Elasticsearch → Kibana
+    - stdout processo -> docker arquivo log → Filebeat → Logstash → Elasticsearch → Kibana
   - docker
-    - config da elasticstack no /docker + ./docker, .gitignore
-      - docker/docker-compose.elk.yaml
+    - docker/docker-compose.elk.yaml
+      - config da elasticstack no /docker + ./docker, .gitignore
+      - filebeat
+        - container independente
+        - le o arquivo de log dos outros containers que tem a label
+  - elastic stack
     - filebeat
-      - container independente
-      - le o arquivo de log dos outros containers que tem a label
-  - executando
+      - Em filebeat.yml (docker/.docker/elk/filebeat.yml:2), o Filebeat usa o Docker autodiscover e acompanha containers cuja label filebeat_collector contém "true". Ele lê os arquivos de log do container e encaminha os eventos ao Logstash em codeflix-logstash:5044.
+      - Se o container também tiver a label decode_log_event_to_json_object: "true", o Filebeat tenta interpretar o conteúdo de message como JSON, incorporando os campos decodificados ao evento. Sem essa label, não aplica essa decodificação. docker-compose.elk.yaml (docker/docker-compose.elk.yaml:38) mostra que o Filebeat lê os arquivos de log do Docker e consulta o socket para obter informações dos containers.
+    - logstash
+      - Em logstash.conf (docker/.docker/elk/logstash.conf:1), o Logstash recebe eventos do Filebeat. Depois:
+      1. O filtro Ruby procura no campo message trechos entre colchetes e os coloca em kv_tags.
+      2. O filtro kv interpreta esses trechos como pares chave:valor.
+      3. O evento resultante é enviado ao Elasticsearch.
+
+      Por exemplo, a saída:
+
+      [fullcycle:init] xpto
+
+      deve resultar em um campo como fullcycle: init. E:
+
+      [fullcycle:finish] [test:1] xpto
+
+      deve gerar campos como fullcycle: finish e test: 1. O texto original continua em message; os filtros acrescentam campos extraídos para facilitar filtros e agregações no Kibana.
+
+      Na prática: no Kibana, você pode filtrar ou agrupar por esses campos e, assim, construir uma métrica baseada nos eventos. A configuração atual apenas transforma os marcadores do log em campos indexáveis; a métrica é criada depois, na visualização do Kibana.
+      [dúvidas sobre Elastic](docs/elastic-duvidas.md)
+
+  - como executar?
     - em desenvolvimento
       - iniciar aplicacao
         - fazer o stdout do start:dev sair no processo principal, para filebeat conseguir ler, pois o start.sh levanta outro processo no pid 1 que não é a aplicação nest. 
@@ -1330,87 +1416,122 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
 ---
 
 ### docker
-- como está organizado a config do docker?
-- docker-compose.yml
-  - usa tmpfs
-  - tmpfs
-    - util para teste
-    - carrega pasta do mysql na memoria ram
-- docker-compose.dev.yml
-  - util para desenvolvimento
-  - usa volumes inves de tmpfs, quando reiniciar o container não perde a pasta
-  - foi usado pq devcontainer não esta reconhecendo !reset do tmpfs do docker-compose.override.yaml, se reconhece-se era só descomentar .example do override para poder mudar de ambiente.
-  - O padrão é usar o docker-compose.yml. O docker-compose.dev.yml só é usado se você especificar explicitamente com a flag -f ou configurar no devcontainer.json.
-- docker-compose.overvire.yaml
-  - usaria isso com docker-compose.yml se o devcontainer reconhece-se !reset
-- devcontainer
-  - devcontainer.json.example
-    - por padrão está configurando para usar docker-compose.yml
-- rabbitmq
-  - instalacao personalizada com plugin
-    - plugin rabbitmq_delayed_message
-    - docker/.docker/rabbitmq/Dockerfile
-- keycloak
-  - docker compose -f ./docker/docker-compose.keycloak.yaml up
-    - sudo chmod -R 777 docker/.docker/keycloak_data
-  - extra_hosts
-    - mapeamentos de nomes de host para endereços IP
-  - localhost:8080
-    - admin
-    - admin
-  - mapeia o volume keycloak, talvez quando iniciar nao precisar criar o realm, client, user
+- Docker é uma plataforma aberta para desenvolver, distribuir e executar aplicações. Ela permite empacotar um aplicativo e suas dependências em uma imagem e executá-lo em um ambiente isolado chamado contêiner.
+- config no projeto?
+  - desenvolvimento
+    - docker-compose.yml
+      - usa tmpfs
+      - tmpfs
+        - util para teste
+        - carrega pasta do mysql na memoria ram
+    - docker-compose.dev.yml
+      - util para desenvolvimento
+      - usa volumes em vez de tmpfs, quando reiniciar o container não perde a pasta
+      - foi usado pq devcontainer não esta reconhecendo !reset do tmpfs do docker-compose.override.yaml, se reconhece-se era só descomentar .example do override para poder mudar de ambiente.
+      - O padrão é usar o docker-compose.yml. O docker-compose.dev.yml só é usado se você especificar explicitamente com a flag -f ou configurar no devcontainer.json.
+    - docker-compose.overvire.yaml
+      - usaria isso com docker-compose.yml se o devcontainer reconhece-se !reset
+    - devcontainer
+      - devcontainer.json.example
+        - por padrão está configurando para usar docker-compose.yml
+    - backing services
+      - rabbitmq
+        - docker/docker-compose.yaml
+        - dockerfile
+          - instalacao personalizada com plugin
+            - plugin rabbitmq_delayed_message
+            - docker/.docker/rabbitmq/Dockerfile
+        - ler a secao "mensageria - comunicacao assincrona e processamento assincrono"
+      - keycloak
+        - docker/docker-compose.keycloak.yaml
+        - ler a secao "autenticacao e autorizacao"
+      - elastic stack
+        - docker/docker-compose.elk.yaml
+        - ler a secao "observabilidade, instrumentacao, monitoramento"
+    - dockerfile
+      - docker/Dockerfile
+      - docker/Dockerfile.dockerignore
+  - ci/cd
+    - github action
+      - docker/docker-compose.ci.yaml
+      - .github/workflows/ci-cd.yaml
+  - prod
+    - dockerfile
+      - docker/Dockerfile.prod
+        - multistage
+      - docker/Dockerfile.prod.dockerignore
+      
 ----
 
 ### ci, cdel, cdep
-- devops
-- Integração contínua — Continuous Integration (CI)
-  - Prática de juntar frequentemente alterações de código em um mesmo projeto e verificar automaticamente se essas alterações funcionam corretamente.
-- Entrega contínua — Continuous Delivery (CD)
-  - Prática de manter o software sempre preparado para ser disponibilizado aos usuários.
-- Implantação contínua — Continuous Deployment (CD)
-  - Prática de colocar automaticamente em produção cada nova versão que passa pelas verificações necessárias.
-- config no projeto
-  - dockerfile de producao que vai servir para o deployment
-    - docker/Dockerfile.prod
-      - imagem pequena e otimizada
-        - menos disco, dados transferidos na rede
-        - download rapido no servidor/kubernetes
-        - .dockerignore
-      - seguranca
-        - principio do menor privilegio
-          - non-root user
-            - apenas as permissões estritamente necessárias para realizar suas funções
-      - artefato
-  - docker compose para o CI
-    - docker/docker-compose.ci.yaml
-    - tmpfs 
-    - docker compose -f docker/docker-compose.ci.yaml up --build
-    - docker compose exec fc3-codeflix-backend-admin-catalogo-de-videos bash
-      - rodar migrations
-      - gerar token se precisar
-      - printenv | grep NODE_ENV
+- conceitos
+  - devops
+    - DevOps é uma forma de trabalhar que aproxima desenvolvimento (Dev) e operações (Ops). As equipes colaboram e compartilham responsabilidade pelo software ao longo de todo o ciclo: criar, testar, publicar e operar.
+    - Uma combinação de cultura, práticas e ferramentas para entregar software com mais frequência e confiabilidade. Isso costuma envolver automação, integração e entrega contínuas (CI/CD), monitoramento e melhoria contínua. AWS · Microsoft Learn · Google Cloud
+    - Em palavras simples: DevOps ajuda a equipe a colocar mudanças em produção de forma colaborativa, automatizada e confiável.
+  - Integração contínua — Continuous Integration (CI)
+    - Prática de juntar frequentemente alterações de código em um mesmo projeto e verificar automaticamente se essas alterações funcionam corretamente.
+  - Entrega contínua — Continuous Delivery (CD)
+    - Prática de manter o software sempre preparado para ser disponibilizado aos usuários.
+  - Implantação contínua — Continuous Deployment (CD)
+    - Prática de colocar automaticamente em produção cada nova versão que passa pelas verificações necessárias.
+- configuracao
+  - docker/Dockerfile.prod
+    - dockerfile
+    - multi-stage build
+      - development, builder, production
+    - imagem pequena e otimizada
+      - menos disco, dados transferidos na rede
+      - download rapido no servidor/kubernetes
+      - .dockerignore
+    - seguranca
+      - principio do menor privilegio
+        - non-root user
+          - apenas as permissões estritamente necessárias para realizar suas funções
+    - artefato
+  - docker/docker-compose.ci.yaml
+      - tmpfs 
+    - comando uteis locais para testar
+      - docker compose -f docker/docker-compose.ci.yaml up --build
+      - docker compose exec fc3-codeflix-backend-admin-catalogo-de-videos bash
+        - orientacoes para executar local rapidamente
+          - rodar migrations
+          - gerar token se precisar
+          - printenv | grep NODE_ENV  
     - github
       - precisa dos secrets do google storage
-      - docker-compose.ci mapeia
-  - CI/CD (Integração e Entrega Contínuas): Configurar um pipeline no GitHub Actions
+        - docker-compose.ci defini vazio
+  - GitHub Actions
+    - termos
+      - GitHub Actions -> uma plataforma de integração contínua e entrega contínua (CI/CD) que automatiza etapas como compilar, testar e publicar software. Os workflows podem ser acionados por eventos do repositório, como um push ou uma pull request.
+      - GitHub Packages: serviço do GitHub para hospedar pacotes de software. 
+        - Pacote é um artefato de software que pode ser compartilhado — por exemplo, uma biblioteca ou uma imagem Docker.
+        - O GitHub Packages também hospeda outros tipos de pacote, como bibliotecas npm, Maven e NuGet.
+        - A imagem publicada no GHCR aparece como um pacote de contêiner no GitHub.
+      - GHCR: registro do GitHub para hospedar imagens de contêiner.
+      - Pipeline -> é uma sequência automatizada de etapas
+      - workflow -> é um processo automatizado definido em um arquivo YAML dentro de .github/workflows/. Ele diz quando executar tarefas e quais etapas rodar.
+      - job -> é um conjunto de etapas dentro de um workflow. O GitHub Actions executa cada job em um runner (uma máquina virtual ou contêiner).
+    - resumo
+      1. Constrói a imagem de desenvolvimento e inicia os serviços necessários para os testes.
+      2. Executa os testes unitários, de integração e E2E.
+      3. Se os testes passarem e não for uma pull request, uma action cria uma tag Git SemVer — por exemplo, v1.2.3 — e envia essa tag ao repositório GitHub. A tag marca uma versão do código.
+      4. Constrói a imagem Docker de produção. Se não for uma pull request, publica a imagem no GHCR, o registro de imagens de contêiner do GitHub, com as tags latest e SemVer. Essa imagem publicada aparece como um pacote de contêiner no GitHub Packages.
+      5. O job cd apenas exibe a versão criada. Não há etapa configurada para instalar ou executar a aplicação em um servidor.
     - ci
-      - pipeline (fluxo automatizado)
-        - montagem da imagem docker
-        - todo: analise estatica
-        - rodar os testes
-      - github actions
-        - automatizar processos
-      - docker no ci
-        - multi-stage build
-          - target: development
-            - teste de unidade, integracao, e2e
-          - 3 camadas
-            - development, builder, production
-          - usar o multistage build para otimizar a producao da imagem
-        - cache dos layers da imagem
-          - github cache
-          - acelerar a construção da imagem 
-          - Cache → armazenamento temporário de dados que podem ser usados novamente, mantido para evitar buscá-los ou produzi-los novamente.
+      - montagem da imagem docker
+      - todo: analise estatica
+      - rodar os testes
+    - docker no ci
+      - multi-stage build
+        - target: development
+          - teste de unidade, integracao, e2e
+        - 3 camadas
+          - development, builder, production
+      - cache dos layers da imagem
+        - github cache
+        - acelerar a construção da imagem 
+        - Cache → armazenamento temporário de dados que podem ser usados novamente, mantido para evitar buscá-los ou produzi-los novamente.
       - artefatos
         - .github/workflows/ci-cd.yaml
       - ![Exemplo de pipeline de integração contínua configurada com GitHub Actions](docs/action-ci-github.png)
@@ -1418,158 +1539,79 @@ gestao de conteudo -> usecase -> agregado -> evento -> dispatcher -> listener ->
       - pipeline
         - build imagem de producao
         - criar tag github
-          - semver
-        - gerar pacote no github package
+          - SemVer (Semantic Versioning, ou versionamento semântico) é um padrão para numerar versões de software neste formato:
+            - MAJOR.MINOR.PATCH — por exemplo, 2.4.1.
+            - MAJOR: mudança incompatível com versões anteriores.
+            - MINOR: funcionalidade nova compatível.
+            - PATCH: correção compatível.
         - publicar imagem no github container registry
-      - github packages
-        - artefatos empacotados
-      - github container registry
-        - armazenar imagens
+        - gerar pacote no github package
       - ![Exemplo de etapa de criação de tag e pacote no GitHub Packages](docs/tag-package-github.png)
     - cdep
 
 ---
 
-### The Twelve-Factor App
-- The Twelve-Factor App é um conjunto de 12 princípios para desenvolver e operar aplicações web como serviços. Eles orientam, por exemplo, como organizar o código, gerenciar configurações e dependências, registrar logs e preparar a aplicação para implantação e escala.
-  - Este projeto aplica várias metodologias do The Twelve-Factor App:
-   1. III. Config (Configurações no ambiente): Uso do ConfigModule do NestJS e variáveis de ambiente (.env) para gerenciar parâmetros de configuração sem hardcoding.
-   2. II. Dependencies (Dependências explícitas): Gerenciamento de dependências isoladas e declaradas no package.json e package-lock.json.
-   3. IV. Backing services (Serviços de suporte): Tratamento de bancos de dados (MySQL/SQLite via Sequelize) e mensageria (RabbitMQ) como recursos acoplados/externos
-      configuráveis.
-   4. V. Build, release, run (Estágios separados): Separação estrita entre build (npm run build, gerando a pasta dist) e execução (node dist/main).
-   5. VII. Port binding (Exportação de serviços): A aplicação expõe sua API REST via ligação de porta HTTP gerenciada pelo NestJS.
-   6. X. Dev/prod parity (Paridade entre ambientes): Uso de Docker / Docker Compose e containerização para manter consistência entre desenvolvimento, testes e produção.
-    - Paridade significa igualdade ou equivalência. No princípio dev/prod parity, significa manter os ambientes de desenvolvimento e produção o mais parecidos possível.
-   7. XII. Admin processes (Processos administrativos): Scripts dedicados para tarefas de migração de banco de dados (migrate.ts, npm run migration:run).
-
----
-
-### generico
-- /core: contem as principais operações do dominio, com poucas influencia do nestjs
-- /cmd
-  - cmd = uma pasta para arquivos que iniciam diferentes partes/modos da aplicação.
-    - commands: pontos de entrada da aplicação.
-  - servidor http
-  - consumidor rabbitmq
-- shared kernel
-  - Shared Kernel é um conceito do Domain-Driven Design, descrito por Eric Evans em Domain-Driven Design. É uma parte do modelo e do código compartilhada entre equipes ou contextos, com mudanças coordenadas.
-  - src/core/shared
-- appService
-  - src/core/shared/application/application.service.ts
-  - a ideia venha do padrão Service Layer, descrito por Martin Fowler em Patterns of Enterprise Application Architecture. Esse padrão coloca operações da aplicação numa camada que coordena as tarefas necessárias para atendê-las. Martin Fowler — Service Layer
-  - “O Unit of Work acompanha as alterações de uma operação de negócio e coordena sua persistência no banco. Neste projeto, o UnitOfWorkSequelize usa uma transação do Sequelize e também registra agregados para o despacho de eventos. Os repositórios fazem as gravações usando essa transação.
-  - No fluxo de upload, o ApplicationService inicia o Unit of Work, executa o callback e, ao final, confirma ou desfaz a transação. Depois do commit, coordena o despacho dos eventos de integração. Assim, o caso de uso não depende diretamente da API de transações do Sequelize.”
-
---- 
-
-### etapas de construção da aplicação
-- Montagem do ambiente de desenvolvimento (Docker e IDE)
-- modelar o core(regras de negocio, ...) antes de ir para o framework nestjs, usando ddd e clean archtecture
-- criar uma pasta shared(logica compartilhavel)
-- Criar uma aplicação TypeScript (core)
-  - Criar entidade de Categoria
-  - Criar testes (pirâmide de testes)
-    - unitario, integração
-  - Criar Casos de Uso e Repositório
-  - Nest.js - Criação de API Rest
-  - Criar testes e2e (end-to-end)
-  - Repetir para as outras entidades, cast member, genre, video
-- Integração com RabbitMQ e Encoder de vídeo
-- keycloak
-- logs
-  - rastrear comportamento
-- CI
-  - esteira no github actions
-  - docker file para produção
-      - imagem menor, otimizada
-      - vai ser usada no cd
----
-
 ### como rodar o projeto
 
-- como executar o projeto localmente
-  - etapa 1: instalar o docker
-  - etapa 2: com ou sem devcontainer
-    - como executar com dev container
-      - criar devcontainer.json baseado no ./devcontainer/devcontainer.json.example
-        - posso escolher a opção dockercomposefile dentro do arquivo devcontainer.json para apontar para:
-          - docker-compose.yaml:
-            - volume do mysql em tmpfs
-              - util para teste ou usar em memoria
-          - docker-compose.dev.yaml: 
-            - volume mysql persistente
-            - modo dev
-      - instalar extensão dev container
-        - abrir command pallete: ctrl + shift + p 
-        - digitar > dev container
-        - escolher: reopen in container
-    - como executar sem dev container
-      - instalar extensoes vscode
-        - devcontainer
-        - eslint
-          - regra de codigo
-          - dbaeumer.vscode-eslint
-        - pretty
-          - yoavbls.pretty-ts-errors
-          - formatar
-        - rest client
-          - testar api com o arquivo api.http e com npm run start:dev
-      - comandos
-        - iniciar ambiente
-          - docker compose -f docker/docker-compose.yml up --build
-        - acessar container
-          - docker exec -it fc3-codeflix-backend-admin-catalogo bash
-  - etapa 3: dentro do container
-    - como executar os testes
-      - tecnologia: jest
-      - teste de unidade, integração
-        - jest, arquivo de configuracao
-          - jest.config.ts
-        - criar /envs/.env.test com base no .env.test.example
-          - sqlite inmemory
-        - npm run test
-          - se NODE_ENV estiver undefined ou null, o Jest define como 'test'.
-      - teste end-to-end(e2e)
-        - jest, arquivo de configuracao
-          - test/jest-e2e.config.ts
-        - criar /envs/.env.e2e com base no .env.e2e.example
-        - usar docker-compose.yaml
-          - mysql em memoria
-        - npm run test:e2e:runInBand
-          - os testes foram projetos para funcionar só de forma sequencial para não dar conflito ao mudar o mesmo schema
-          - Para npm run test:e2e:runInBand, o test/jest-setup.ts sobrescreve o valor de NODE_ENV para e2e
-    - executar em modo dev
-      - criar /envs/.env com base no .env.example
-        - sqlite inmemory
+- como executar
+  - desenvolvimento
+    - etapa 1: instalar o docker
+    - etapa 2: com ou sem devcontainer
+      - como executar com dev container
+        - criar devcontainer.json baseado no ./devcontainer/devcontainer.json.example
+          - posso escolher a opção dockercomposefile dentro do arquivo devcontainer.json para apontar para:
+            - docker-compose.yaml:
+              - volume do mysql em tmpfs
+                - util para teste ou usar em memoria
+            - docker-compose.dev.yaml: 
+              - volume mysql persistente
+              - modo dev
+        - instalar extensão dev container
+          - abrir command pallete: ctrl + shift + p 
+          - digitar > dev container
+          - escolher: reopen in container
+      - como executar sem dev container
+        - instalar extensoes vscode
+          - eslint
+            - regra de codigo
+            - dbaeumer.vscode-eslint
+          - pretty
+            - yoavbls.pretty-ts-errors
+            - formatar
+          - rest client
+            - testar api com o arquivo api.http e com npm run start:dev
+        - comandos
+          - iniciar ambiente
+            - docker compose -f docker/docker-compose.yml up --build
+          - acessar container
+            - docker exec -it fc3-codeflix-backend-admin-catalogo bash
+    - etapa 3: dentro do container
+      - como executar os testes
+        - olhar a secao "testes"
       - executar em modo dev
-        - npm run start:dev
-        - se precisar de observabilidade, ler a secao dela e complementar com essa
-      - banco de dados
-        - migrations
-          - para mysql persistente usar o docker-compose.dev.yaml
-          - executar as migrations 
-            - migrate:ts:with-paths up
-          - comandos de exemplo na seção mais abaixo
-      - rabbitmq
-        - ler a abaixo
-        - usar o 1
-      - autenticacao 
-        - ler a secao dela
-        - relacionada com keycloak
-      - observabilidade
-        - ler a secao de dela
-- rabbitmq
-  - olhar a secao ¨mensageria - comunicacao assincrona e processamento assincrono¨
-- extra
-  - env
-    - usou .env com mysql e DB_AUTO_LOAD_MODELS=false e sem sequelize.sync, evita conflito entre migrations e com o array de models carregados na inicialização nest
-  - eu posso mudar o banco via .env* ou nos tests via config-module
-    - alguns testes usam a configuração do banco direto, sem env
-  - testando a api com rest client extension + ./api.http
-    - npm run start:dev
-    - executar chamadas do ./api.http
-  - exemplo de credenciais estão no githubgist
+        - criar /envs/.env com base no .env.example
+          - sqlite inmemory
+        - executar em modo dev
+          - npm run start:dev
+        - banco de dados
+          - ler a secao "persistence layer"
+            - migrations, ...
+        - rabbitmq
+          - ler a secao "mensageria - comunicacao assincrona e processamento assincrono"
+        - autenticacao 
+          - ler a secao "autenticacao e autorizacao"
+          - keycloak
+            - ler a secao "autenticacao e autorizacao"
+        - observabilidade
+          - ler a secao "observabilidade, instrumentacao, monitoramento"
+          - elastic stack
+        - rabbitmq
+          - ler a secao "mensageria - comunicacao assincrona e processamento assincrono"
+        - storage
+          - ler a secao "persisntece layer"
+    - extra
+      - testando a api com rest client extension + ./api.http
+        - executar chamadas do ./api.http
 
 ### comandos
 ```bash
@@ -1600,6 +1642,87 @@ select * from SequelizeMeta;
 
 # obs: alguns comandos estao nas secoes relacionadas
 ```
+
+---
+
+### The Twelve-Factor App
+- The Twelve-Factor App é um conjunto de 12 princípios para desenvolver e operar aplicações web como serviços. Eles orientam, por exemplo, como organizar o código, gerenciar configurações e dependências, registrar logs e preparar a aplicação para implantação e escala.
+  - Este projeto aplica várias metodologias do The Twelve-Factor App:
+   1. III. Config (Configurações no ambiente): Uso do ConfigModule do NestJS e variáveis de ambiente (.env) para gerenciar parâmetros de configuração sem hardcoding.
+   2. II. Dependencies (Dependências explícitas): Gerenciamento de dependências isoladas e declaradas no package.json e package-lock.json.
+   3. IV. Backing services (Serviços de suporte): Tratamento de bancos de dados (MySQL/SQLite via Sequelize) e mensageria (RabbitMQ) como recursos acoplados/externos
+      configuráveis.
+   4. V. Build, release, run (Estágios separados): Separação estrita entre build (npm run build, gerando a pasta dist) e execução (node dist/main).
+   5. VII. Port binding (Exportação de serviços): A aplicação expõe sua API REST via ligação de porta HTTP gerenciada pelo NestJS.
+   6. X. Dev/prod parity (Paridade entre ambientes): Uso de Docker / Docker Compose e containerização para manter consistência entre desenvolvimento, testes e produção.
+    - Paridade significa igualdade ou equivalência. No princípio dev/prod parity, significa manter os ambientes de desenvolvimento e produção o mais parecidos possível.
+   7. XII. Admin processes (Processos administrativos): Scripts dedicados para tarefas de migração de banco de dados (migrate.ts, npm run migration:run).
+
+--- 
+
+### OWASP Top 10:2025
+- O OWASP Top 10 é um documento de conscientização que apresenta categorias dos riscos de segurança mais críticos para aplicações web.
+- conceitos
+  - Conscientização: ato de tornar alguém consciente ou conhecedor de algo. Priberam
+  - Risco: possibilidade de ocorrer um dano. Priberam
+  - Segurança: proteção de algo ou alguém; também pode se referir aos meios usados para essa proteção. Priberam
+    - “Risco de segurança” significa a possibilidade de algo prejudicar a proteção de um sistema ou de seus dados. Por exemplo, uma falha que permita a uma pessoa não autorizada acessar dados cria um risco de segurança.
+  - Crítico: que representa grande perigo ou é grave. Priberam
+  - Vulnerabilidade: ponto fraco; em informática, falha de um sistema que pode ser explorada e comprometer sua segurança. Infopédia
+- Categorias da edição 2025 ([referência oficial](https://top10.owasp.org/2025/pt-BR/0x00_2025-Introduction/)):
+  1. **A01 — Controle de acesso quebrado:** usuários conseguem acessar dados ou ações sem a autorização adequada.
+  2. **A02 — Configuração insegura:** configurações incorretas ou padrões inseguros expõem a aplicação.
+  3. **A03 — Falhas na cadeia de suprimentos de software:** riscos em dependências, ferramentas de build ou distribuição do software.
+  4. **A04 — Falhas criptográficas:** proteção inadequada de dados por criptografia ausente ou mal aplicada.
+  5. **A05 — Injeção:** entradas não confiáveis alteram comandos ou consultas executados pela aplicação.
+  6. **A06 — Design inseguro:** decisões de arquitetura ou regras de negócio não consideram ameaças de segurança.
+  7. **A07 — Falhas de autenticação:** problemas na identificação de usuários ou no gerenciamento de sessões.
+  8. **A08 — Falhas de integridade de software ou dados:** falta de validação da integridade ou da origem de código, atualizações ou dados.
+  9. **A09 — Falhas de registro e alerta de segurança:** eventos importantes não são registrados ou não geram alertas para investigação.
+  10. **A10 — Tratamento incorreto de condições excepcionais:** erros e situações inesperadas são tratados de forma insegura.
+
+---
+
+### generico
+- /core: contem as principais operações do dominio, com poucas influencia do nestjs
+- /cmd
+  - cmd = uma pasta para arquivos que iniciam diferentes partes/modos da aplicação.
+    - commands: pontos de entrada da aplicação.
+  - servidor http
+  - consumidor rabbitmq
+- shared kernel
+  - Shared Kernel é um conceito do Domain-Driven Design, descrito por Eric Evans em Domain-Driven Design. É uma parte do modelo e do código compartilhada entre equipes ou contextos, com mudanças coordenadas.
+  - src/core/shared
+  - src/nest-modules/shared-module
+- appService
+  - src/core/shared/application/application.service.ts
+  - a ideia venha do padrão Service Layer, descrito por Martin Fowler em Patterns of Enterprise Application Architecture. Esse padrão coloca operações da aplicação numa camada que coordena as tarefas necessárias para atendê-las. Martin Fowler — Service Layer
+  - “O Unit of Work acompanha as alterações de uma operação de negócio e coordena sua persistência no banco. Neste projeto, o UnitOfWorkSequelize usa uma transação do Sequelize e também registra agregados para o despacho de eventos. Os repositórios fazem as gravações usando essa transação.
+  - No fluxo de upload, o ApplicationService inicia o Unit of Work, executa o callback e, ao final, confirma ou desfaz a transação. Depois do commit, coordena o despacho dos eventos de integração. Assim, o caso de uso não depende diretamente da API de transações do Sequelize.”
+
+--- 
+
+### etapas de construção da aplicação
+- Montagem do ambiente de desenvolvimento (Docker e IDE)
+- modelar o core(regras de negocio, ...) antes de ir para o framework nestjs, usando ddd e clean archtecture
+- criar uma pasta shared(logica compartilhavel)
+- Criar uma aplicação TypeScript (core)
+  - Criar entidade de Categoria
+  - Criar testes (pirâmide de testes)
+    - unitario, integração
+  - Criar Casos de Uso e Repositório
+  - Nest.js - Criação de API Rest
+  - Criar testes e2e (end-to-end)
+  - Repetir para as outras entidades, cast member, genre, video
+- Integração com RabbitMQ e Encoder de vídeo
+- keycloak
+- logs
+  - rastrear comportamento
+- CI
+  - esteira no github actions
+  - docker file para produção
+      - imagem menor, otimizada
+      - vai ser usada no cd
 
 ----
 
